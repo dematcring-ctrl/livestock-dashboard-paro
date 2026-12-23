@@ -90,11 +90,30 @@
   .legend i{display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:middle;}
   .legend .pin{width:10px; height:10px; border-radius:50% 50% 50% 0; transform:rotate(-45deg);}
   .grid2{display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px;}
+  .grid1{display:grid; grid-template-columns:1fr; gap:14px; margin-top:14px;}
   .box{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; min-width:0;}
   .box h3{font-size:13.5px; color:var(--green-900); margin-bottom:10px; font-weight:650;}
   .chart-wrap{position:relative; height:280px;}
   .chart-wrap .empty{position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
                      color:var(--muted); font-size:13px;}
+  /* AI services card — hover / tap opens the semen-type breakdown */
+  .card.ai-svc{cursor:pointer;}
+  .card.ai-svc .label{display:inline-block; border-bottom:1px dashed rgba(31,107,82,.45); padding-bottom:1px;}
+  .card.ai-svc:focus-visible{outline:2px solid var(--green-500); outline-offset:2px;}
+  .card.ai-svc:hover{box-shadow:0 4px 14px rgba(20,67,47,.18); transform:translateY(-2px);}
+  .semen-pop{position:fixed; z-index:1300; width:292px; max-width:calc(100vw - 20px); background:#fff;
+    border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(20,67,47,.22);
+    padding:12px 14px; display:none; pointer-events:none; font-size:12.4px; color:var(--ink);}
+  .semen-pop.show{display:block;}
+  .semen-pop .sp-title{font-weight:700; color:var(--green-900); font-size:12.8px;}
+  .semen-pop .sp-sub{color:var(--muted); font-size:11px; margin:2px 0 9px;}
+  .semen-pop .sp-row{display:flex; align-items:baseline; justify-content:space-between; gap:10px; padding:1px 0;}
+  .semen-pop .sp-name{white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .semen-pop .sp-val{font-weight:700; color:var(--green-900); font-variant-numeric:tabular-nums;}
+  .semen-pop .sp-track{height:3px; background:var(--green-100); border-radius:3px; margin:2px 0 6px;}
+  .semen-pop .sp-fill{height:100%; background:var(--green-500); border-radius:3px;}
+  .semen-pop .sp-total{display:flex; justify-content:space-between; border-top:1px solid var(--line);
+    margin-top:4px; padding-top:8px; font-weight:700; color:var(--green-900); font-size:13px;}
   .table-wrap{overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:6px;}
   .photo-img{width:100%; height:170px; object-fit:cover; border-radius:8px; margin-top:6px; display:block;}
   table{width:100%; border-collapse:collapse; font-size:12.8px; min-width:760px;}
@@ -189,8 +208,7 @@
   <section class="block">
     <h2>Artificial Insemination (AI) report <span class="hint" id="aiHint"></span></h2>
     <div class="cards" id="aiKpis"></div>
-    <div class="grid2">
-      <div class="box"><h3>AI services by Gewog <span class="hint" id="aiServicesHint"></span></h3><div class="chart-wrap"><canvas id="aiServicesChart"></canvas></div></div>
+    <div class="grid1">
       <div class="box"><h3>Progeny born by Gewog <span class="hint" id="aiProgenyHint"></span></h3><div class="chart-wrap"><canvas id="aiProgenyChart"></canvas></div></div>
     </div>
   </section>
@@ -270,6 +288,12 @@ const SOURCES = {
   images:     { sheet: SHEET1, name: "Dashboard Images" }
 };
 const PALETTE = ["#2e8b68","#c89b3c","#4a7fb5","#b26a3a","#7a5aa8","#c05a5a","#3aa89b","#8a9a3b","#5a7da8","#9b6a4a","#6a8f9b","#8b5aa8"];
+/* The ten gewogs of Paro Dzongkhag — every gewog-wise chart uses this list so a
+   month with no report from a gewog still shows it with a zero. */
+const ALL_GEWOGS = ["Dokar","Dopshari","Doteng","Hungrel","Lamgong","Lungnyi","Naja","Shaba","Tsento","Wangchang"];
+/* Semen types recorded in the "2. Dairy AI Record" tab, in sheet order. The
+   AI services card breaks the month's total AI down by these six. */
+const SEMEN_TYPES = ["Yusipang Jersey","Imported Jersey","Sexsorted Jersey","HF","Sexsorted HF","Brownswiss"];
 const SECTOR_CFG = {
   poultry: {
     month: ["reportingmonth"], year: ["year"], gewog: ["nameofgewogs"],
@@ -614,7 +638,7 @@ function loadAI() {
     };
     const records = [];
     const dataMonths = [];
-    let curMonth = null;
+    let curMonth = null, curGewog = "", curCentre = "";
     for (let i = hIdx + 1; i < rows.length; i++) {
       const r = rows[i];
       const m = C.month >= 0 ? String(r[C.month] || "").trim() : "";
@@ -623,23 +647,33 @@ function loadAI() {
         if (!(norm(m) in MONTH_IDX)) continue;
         const y = C.year >= 0 ? num(r[C.year]) : null;
         curMonth = monthKey(m, y || "");
+        curGewog = ""; curCentre = "";
       }
       if (!curMonth) continue;
-      // Robust AI gewog parsing:
-      // 1) use the actual Gewog column when present,
-      // 2) fall back to the AI centre value,
-      // 3) use existing group-to-gewog map when available,
-      // 4) keep the row instead of dropping it.
-      const gewogFromCell = C.gewog >= 0 ? String(r[C.gewog] || "").trim() : "";
-      const centreFromCell = C.centre >= 0 ? String(r[C.centre] || "").trim() : "";
+      const rawGewog = C.gewog >= 0 ? String(r[C.gewog] || "").trim() : "";
+      const rawCentre = C.centre >= 0 ? String(r[C.centre] || "").trim() : "";
+      const semen = C.semen >= 0 ? String(r[C.semen] || "").trim() : "";
+      // A month's block ends with an unlabelled row (no gewog, no AI centre, no
+      // semen type) that restates the month's total — Nov 2026 carries 32 while
+      // its centre rows also add up to 32. Counting it made the "AI services"
+      // card read 64, so the restatement is dropped; the detail rows stand.
+      if (!rawGewog && !rawCentre && !semen) continue;
+      // Gewog and AI centre are merged cells in the sheet: only the first row of
+      // a centre block carries them and its six semen-type rows leave them blank.
+      // Carry the block's gewog/centre down so every semen row belongs to it
+      // (without this the later rows fell into an "Unknown" bucket).
+      if (rawGewog) curGewog = rawGewog;
+      if (rawCentre) curCentre = rawCentre;
+      const gewogFromCell = rawGewog || curGewog;
+      const centreFromCell = rawCentre || curCentre;
       const mappedFromCentre = GROUP_GEWOG[norm(centreFromCell)] || "";
-      const mappedFromGroup = GROUP_GEWOG[norm(centreFromCell + " " + (C.semen >= 0 ? String(r[C.semen] || "") : ""))] || "";
+      const mappedFromGroup = GROUP_GEWOG[norm(centreFromCell + " " + semen)] || "";
       const gewog = (gewogFromCell || mappedFromCentre || mappedFromGroup || centreFromCell || "Unknown").trim();
 
       const rec = {
         key: curMonth, gewog: gewog,
         centre: centreFromCell,
-        semen: C.semen >= 0 ? String(r[C.semen] || "").trim() : "",
+        semen: semen,
         ai: C.ai >= 0 ? num(r[C.ai]) : null,
         male: C.male >= 0 ? num(r[C.male]) : null,
         female: C.female >= 0 ? num(r[C.female]) : null
@@ -1073,6 +1107,20 @@ function gewogSums(recs, f) {
   });
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
 }
+/* Same sum, but keeps every gewog in the list — a gewog that did not report
+   this month shows up with 0 instead of disappearing from the chart. */
+function gewogSumsAll(recs, f, baseList) {
+  const list = (baseList || ALL_GEWOGS).slice();
+  const m = {};
+  list.forEach(g => { m[g] = 0; });
+  recs.forEach(r => {
+    const g = (r.gewog || "").trim();
+    if (!g) return;
+    if (!(g in m)) { m[g] = 0; list.push(g); }
+    m[g] += (r[f] || 0);
+  });
+  return list.map(g => [g, m[g]]);
+}
 function setChart(ch, labels, datasets) {
   if (!ch) return;
   ch.data.labels = labels; ch.data.datasets = datasets; ch.update();
@@ -1093,9 +1141,39 @@ function ensureCharts() {
     scales: { y: { beginAtZero: true, ticks: { callback: v => (v >= 1000 ? (v / 1000).toFixed(0) + "k" : v) } } },
     plugins: { legend: { display: false } }
   };
-  ["dairyGewogChart", "poultryPopChart", "poultryEggChart", "piggyPopChart",
-   "piggyPorkChart", "aiServicesChart"].forEach(id => {
+  ["dairyGewogChart", "poultryPopChart", "poultryEggChart",
+   "piggyPorkChart"].forEach(id => {
     charts[id] = new Chart(document.getElementById(id), { type: "bar", data: { labels: [], datasets: [] }, options: barBase });
+  });
+  // Piggery breeding chart: the bar is the gewog's breeding population
+  // (sows + boars + sucklers + gilts/weaners); hovering adds the full breakdown
+  // including fatteners, which are a separate population on the sheet.
+  charts.piggyPopChart = new Chart(document.getElementById("piggyPopChart"), {
+    type: "bar", data: { labels: [], datasets: [] },
+    options: Object.assign({}, barBase, {
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          displayColors: false,
+          callbacks: {
+            label: ctx => "Breeding population: " + fmt(ctx.parsed.y),
+            afterBody: items => {
+              const d = ((charts.piggyPopChart || {})._popDetail || {})[items[0].label];
+              if (!d) return [];
+              return [
+                "Boars: " + fmt(d.boars),
+                "Sows: " + fmt(d.sows),
+                "Sucklers: " + fmt(d.sucklers),
+                "Gilts/Weaners: " + fmt(d.gilts),
+                "Fatteners: " + fmt(d.fatteners),
+                "",
+                "All pigs incl. fatteners: " + fmt(d.total)
+              ];
+            }
+          }
+        }
+      }
+    })
   });
   charts.aiProgenyChart = new Chart(document.getElementById("aiProgenyChart"), {
     type: "bar",
@@ -1108,7 +1186,7 @@ function ensureCharts() {
   return true;
 }
 function barColors(n) {
-  return Array.from({ length: n }, (_, i) => "rgba(46,139,104," + (0.95 - i * 0.06).toFixed(2) + ")");
+  return Array.from({ length: n }, (_, i) => "rgba(46,139,104," + (0.92 - Math.min(i, 6) * 0.045).toFixed(2) + ")");
 }
 function renderBar(chartId, entries, label) {
   if (!entries.length) { chartEmpty(charts[chartId]); return; }
@@ -1196,20 +1274,105 @@ function renderTargets() {
 }
 
 /* ================= RENDER: AI REPORT ================= */
+/* AI services card → semen-type breakdown popover (hover, or click / tap to pin). */
+let semenPopEl = null, semenPinned = false, semenCardEl = null;
+function ensureSemenPop() {
+  if (!semenPopEl) {
+    semenPopEl = document.createElement("div");
+    semenPopEl.id = "semenPop";
+    semenPopEl.className = "semen-pop";
+    semenPopEl.setAttribute("role", "tooltip");
+    document.body.appendChild(semenPopEl);
+  }
+  return semenPopEl;
+}
+function hideSemenPop(force) {
+  if (force) semenPinned = false;
+  if (semenPinned) return;
+  if (semenPopEl) semenPopEl.classList.remove("show");
+  if (semenCardEl) semenCardEl.setAttribute("aria-expanded", "false");
+}
+function placeSemenPop(card) {
+  const pop = semenPopEl, r = card.getBoundingClientRect();
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = Math.min(r.left, window.innerWidth - pw - 10);
+  if (left < 10) left = 10;
+  let top = r.bottom + 8;
+  if (top + ph > window.innerHeight - 10) top = Math.max(10, r.top - ph - 8);
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+}
+function showSemenPop(card) {
+  if (!card || !semenPopEl || !semenPopEl.innerHTML) return;
+  semenCardEl = card;
+  semenPopEl.classList.add("show");
+  placeSemenPop(card);
+  card.setAttribute("aria-expanded", "true");
+}
+function semenBreakdown(recs, services) {
+  const byType = {};
+  recs.forEach(r => {
+    const k = norm(r.semen);
+    if (!k) return;
+    byType[k] = (byType[k] || 0) + (r.ai || 0);
+  });
+  const rows = SEMEN_TYPES.map(name => ({ name: name, value: byType[norm(name)] || 0 }));
+  Object.keys(byType).forEach(k => {
+    if (!SEMEN_TYPES.some(n => norm(n) === k)) rows.push({ name: k, value: byType[k] });
+  });
+  const listed = rows.reduce((a, r) => a + r.value, 0);
+  if (services - listed > 0) rows.push({ name: "Other / not specified", value: services - listed });
+  return rows;
+}
+function bindAiServicesCard(key, recs, services) {
+  const card = document.querySelector("#aiKpis .card");
+  if (!card) return;
+  const rows = semenBreakdown(recs, services);
+  const max = Math.max(1, ...rows.map(r => r.value));
+  const total = rows.reduce((a, r) => a + r.value, 0);
+  const pop = ensureSemenPop();
+  pop.innerHTML =
+    '<div class="sp-title">AI services by semen type</div>' +
+    '<div class="sp-sub">' + esc(monthLabel(key)) + ' · ' + fmt(total) + ' services</div>' +
+    rows.map(r =>
+      '<div class="sp-row"><span class="sp-name">' + esc(r.name) + '</span>' +
+      '<span class="sp-val">' + fmt(r.value) + '</span></div>' +
+      '<div class="sp-track"><div class="sp-fill" style="width:' + Math.round(r.value / max * 100) + '%"></div></div>'
+    ).join("") +
+    '<div class="sp-total"><span>Total AI services</span><span>' + fmt(total) + '</span></div>';
+
+  card.classList.add("ai-svc");
+  card.setAttribute("tabindex", "0");
+  card.setAttribute("role", "button");
+  card.setAttribute("aria-expanded", "false");
+  card.setAttribute("aria-label", "AI services " + fmt(services) + " during the month. Show semen-type breakdown");
+  semenPinned = false;
+  card.addEventListener("mouseenter", function () { showSemenPop(card); });
+  card.addEventListener("mouseleave", function () { hideSemenPop(false); });
+  card.addEventListener("focus", function () { showSemenPop(card); });
+  card.addEventListener("blur", function () { if (!semenPinned) hideSemenPop(false); });
+  card.addEventListener("click", function (e) {
+    if (semenPinned) { semenPinned = false; if (semenPopEl) semenPopEl.classList.remove("show"); card.setAttribute("aria-expanded", "false"); }
+    else { semenPinned = true; showSemenPop(card); }
+  });
+  card.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); card.click(); }
+  });
+}
 function renderAI(key) {
+  hideSemenPop(true);
   const recs = (ST.ai.records || []).filter(r => r.key === key);
   const services = sumField(recs, "ai"), male = sumField(recs, "male"), female = sumField(recs, "female");
   const has = services + male + female > 0;
   const hint = document.getElementById("aiHint");
   hint.textContent = has ? "· " + monthLabel(key) : "· no data recorded for " + monthLabel(key);
   document.getElementById("aiKpis").innerHTML =
-    kpiCard("AI services", has ? fmt(services) : "—", "during the month") +
+    kpiCard("AI services", has ? fmt(services) : "—", "during the month · hover for semen types") +
     kpiCard("Male progeny born", has ? fmt(male) : "—", "from AI") +
     kpiCard("Female progeny born", has ? fmt(female) : "—", "from AI") +
     kpiCard("Total progeny", has ? fmt(male + female) : "—", "male + female");
-  document.getElementById("aiServicesHint").textContent = has ? monthLabel(key) : "no data";
+  if (has) bindAiServicesCard(key, recs, services);
   document.getElementById("aiProgenyHint").textContent = has ? monthLabel(key) : "no data";
-  renderBar("aiServicesChart", has ? gewogSums(recs, "ai") : [], "AI services");
   const gewogs = [...new Set(recs.filter(r => (r.male || 0) + (r.female || 0) > 0).map(r => r.gewog || "—"))].sort();
   if (!gewogs.length) { setChart(charts.aiProgenyChart, [], []); return; }
   setChart(charts.aiProgenyChart, gewogs, [
@@ -1232,10 +1395,10 @@ function renderPoultry(key) {
     kpiCard("Egg production", has ? fmt(sumField(recs, "eggs")) : "—",
       "Avg farm gate price Nu " + (has && weightedAvg(recs, "eggFGP", "eggs") ? weightedAvg(recs, "eggFGP", "eggs").toFixed(2) : "—")) +
     kpiCard("Active farms", has ? fmt(sumField(recs, "activeFarms")) : "—", "doing layer farming");
-  document.getElementById("poultryPopHint").textContent = has ? monthLabel(key) : "no data";
-  document.getElementById("poultryEggHint").textContent = has ? monthLabel(key) : "no data";
-  renderBar("poultryPopChart", has ? gewogSums(recs, "layerPop") : [], "Layer population");
-  renderBar("poultryEggChart", has ? gewogSums(recs, "eggs") : [], "Egg production");
+  document.getElementById("poultryPopHint").textContent = has ? monthLabel(key) + " · all 10 gewogs" : "no data";
+  document.getElementById("poultryEggHint").textContent = has ? monthLabel(key) + " · all 10 gewogs" : "no data";
+  renderBar("poultryPopChart", has ? gewogSumsAll(recs, "layerPop") : [], "Layer population");
+  renderBar("poultryEggChart", has ? gewogSumsAll(recs, "eggs") : [], "Egg production");
 }
 
 function renderPiggery(key) {
@@ -1255,14 +1418,33 @@ function renderPiggery(key) {
     kpiCard("Pork produced", has ? fmt(pork, 1) + " kg" : "—", "in month") +
     kpiCard("Breeding farms", has ? fmt(sumField(recs, "breedingFarms")) : "—", "active in month") +
     kpiCard("Fattening farms", has ? fmt(sumField(recs, "fatteningFarms")) : "—", "active in month");
-  document.getElementById("piggyPopHint").textContent = has ? monthLabel(key) : "no data";
+  document.getElementById("piggyPopHint").textContent = has ? monthLabel(key) + " · hover a bar for the breakdown" : "no data";
   document.getElementById("piggyPorkHint").textContent = has ? monthLabel(key) : "no data";
-  const popByGewog = {};
+
+  // Per-gewog breakdown for the hover tooltip: boars, sows, sucklers,
+  // gilts/weaners and fatteners. The bar itself is the breeding population.
+  const popDetail = {};
+  const pigSet = new Set();
   recs.forEach(r => {
-    const p = (r.sows || 0) + (r.boars || 0) + (r.sucklers || 0) + (r.gilts || 0);
-    if (p) popByGewog[r.gewog || "—"] = (popByGewog[r.gewog || "—"] || 0) + p;
+    const g = (r.gewog || "").trim();
+    if (!g) return;
+    const d = popDetail[g] || (popDetail[g] = { sows: 0, boars: 0, sucklers: 0, gilts: 0, fatteners: 0, breeding: 0, total: 0 });
+    d.sows += r.sows || 0; d.boars += r.boars || 0; d.sucklers += r.sucklers || 0;
+    d.gilts += r.gilts || 0; d.fatteners += r.fattenersImproved || 0;
+    d.breeding = d.sows + d.boars + d.sucklers + d.gilts;
+    d.total = d.breeding + d.fatteners;
+    if (d.total || (r.breedingFarms || 0) || (r.fatteningFarms || 0)) pigSet.add(g);
   });
-  renderBar("piggyPopChart", has ? Object.entries(popByGewog).sort((a, b) => b[1] - a[1]) : [], "Breeding population");
+  // Every gewog with a registered piggery farm gets a bar as well, even when it
+  // reported no population for the selected month (e.g. Hungrel in Nov 2026).
+  ((ST.fattening && ST.fattening.records) || []).forEach(r => {
+    const g = (r.gewog || "").trim();
+    if (g) pigSet.add(g);
+  });
+  const pigGewogs = ALL_GEWOGS.filter(g => pigSet.has(g))
+    .concat([...pigSet].filter(g => !ALL_GEWOGS.includes(g)).sort());
+  if (charts.piggyPopChart) charts.piggyPopChart._popDetail = popDetail;
+  renderBar("piggyPopChart", has ? pigGewogs.map(g => [g, (popDetail[g] || {}).breeding || 0]) : [], "Breeding population");
   renderBar("piggyPorkChart", has ? gewogSums(recs, "porkProduced") : [], "Pork produced (kg)");
 }
 
@@ -1832,7 +2014,12 @@ function bindControls() {
   document.getElementById("farmModal").addEventListener("click", function (e) {
     if (e.target && e.target.id === "farmModal") closeFarmList();
   });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeFarmList(); });
+  document.addEventListener("click", function (e) {
+    if (semenPinned && !(e.target && e.target.closest && e.target.closest(".ai-svc"))) hideSemenPop(true);
+  });
+  window.addEventListener("scroll", function () { hideSemenPop(true); }, true);
+  window.addEventListener("resize", function () { hideSemenPop(true); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeFarmList(); hideSemenPop(true); } });
 }
 
 /* ================= INIT ================= */
