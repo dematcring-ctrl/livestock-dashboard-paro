@@ -1412,22 +1412,50 @@ function initMap() {
   });
   const farmPts = [];
   if (ST.fattening && ST.fattening.records) {
+    // A farmer may hold both a fattening and a breeding farm (separate rows in
+    // the registry). Merge those rows so one map point represents the farmer
+    // and its tip lists every farm type they operate.
+    const farmerGroups = [];
+    const farmerIndex = {};
     ST.fattening.records.forEach(function (r) {
-      if (!r.geo) return;
-      const isBreed = /breed/i.test(r.type);
-      farmPts.push([r.geo[0], r.geo[1]]);
-      const fm = L.circleMarker([r.geo[0], r.geo[1]], {
-        radius: 7, color: isBreed ? "#d97706" : "#2e8b68",
-        fillColor: isBreed ? "#d97706" : "#2e8b68", fillOpacity: .9, weight: 1
+      const key = norm(r.name) + "|" + norm(r.gewog) + "|" + norm(r.village);
+      if (farmerIndex[key] === undefined) {
+        farmerIndex[key] = farmerGroups.length;
+        farmerGroups.push({
+          name: r.name, village: r.village, gewog: r.gewog, geo: null,
+          types: { fattening: false, breeding: false }
+        });
+      }
+      const g = farmerGroups[farmerIndex[key]];
+      if (/fatt/i.test(r.type)) g.types.fattening = true;
+      if (/breed/i.test(r.type)) g.types.breeding = true;
+      if (!g.geo && r.geo) g.geo = r.geo;
+      if (!g.village && r.village) g.village = r.village;
+      if (!g.gewog && r.gewog) g.gewog = r.gewog;
+    });
+    farmerGroups.forEach(function (g) {
+      if (!g.geo) return;
+      const hasFatt = g.types.fattening, hasBreed = g.types.breeding;
+      if (!hasFatt && !hasBreed) return;
+      const labels = [];
+      if (hasFatt) labels.push("Piggery fattening farm");
+      if (hasBreed) labels.push("Piggery breeding farm");
+      farmPts.push([g.geo[0], g.geo[1]]);
+      const fm = L.circleMarker([g.geo[0], g.geo[1]], {
+        radius: 7,
+        color: hasBreed ? "#d97706" : "#2e8b68",
+        fillColor: hasFatt ? "#2e8b68" : "#d97706",
+        fillOpacity: .9, weight: hasFatt && hasBreed ? 2.5 : 1
       }).addTo(map).bindPopup(
-        '<b>' + esc(r.name) + '</b><br>' + (isBreed ? "Piggery breeding farm" : "Piggery fattening farm") +
-        '<br>' + esc(r.village) + ' · ' + esc(r.gewog) +
-        '<br>GPS: ' + r.geo[0] + ', ' + r.geo[1]);
+        '<b>' + esc(g.name) + '</b><br>' + labels.join('<br>') +
+        '<br>' + esc(g.village) + ' · ' + esc(g.gewog) +
+        '<br>GPS: ' + g.geo[0] + ', ' + g.geo[1]);
       fm.off("click");
       fm.on("click", function (e) {
         if (e && e.originalEvent) L.DomEvent.stopPropagation(e.originalEvent);
         fm.openPopup();
       });
+      fm.on("mouseover", function () { fm.openPopup(); });
       map._markers.push(fm);
     });
   }
